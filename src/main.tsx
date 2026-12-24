@@ -1,4 +1,4 @@
-import { Component, ReactNode, useCallback, useEffect, useState } from 'react'
+import { Component, FormEvent, ReactNode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import Teddy, { Mood } from './Teddy'
 import { Catch, Love, Memory, Quiz } from './games'
@@ -20,6 +20,15 @@ const shared = location.hash.startsWith('#g-')
 try {
   apply(shared ? decode(location.hash) : JSON.parse(localStorage.getItem('gift-draft') || 'null'))
 } catch { apply(null) }
+
+const EDIT_PATH = '/edit'
+// SHA-256 of the edit password. Change PASSWORD below, then re-hash and paste here.
+const EDIT_PASSWORD_HASH = '14d3f05bcced45b09675b22d9047df0fef5c9e889b23ee033f8aad6b93b981cf'
+
+async function sha256(str: string) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str))
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('')
+}
 
 function App({ edit }: { edit: () => void }) {
   const [level, setLevel] = useState(0)
@@ -53,14 +62,49 @@ function App({ edit }: { edit: () => void }) {
     </main>
   )
 }
-function Root() {
-  const [editing, setEditing] = useState(location.hash === '#edit')
-  useEffect(() => {
-    const onHash = () => { if (location.hash === '#edit') setEditing(true) }
-    addEventListener('hashchange', onHash); return () => removeEventListener('hashchange', onHash)
-  }, [])
-  return editing
-    ? <Editor start={content} onPreview={c => { apply(c); setEditing(false) }} />
-    : <App edit={() => setEditing(true)} />
+
+function PasswordGate({ onUnlock }: { onUnlock: () => void }) {
+  const [pw, setPw] = useState('')
+  const [wrong, setWrong] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setChecking(true)
+    const hash = await sha256(pw)
+    if (hash === EDIT_PASSWORD_HASH) { onUnlock(); setWrong(false) }
+    else { setWrong(true) }
+    setChecking(false)
+  }
+  return (
+    <div className="editor lock">
+      <h1>Enter password</h1>
+      {wrong && <p className="error">Wrong password, try again.</p>}
+      <form onSubmit={submit}>
+        <label>Password<input type="password" autoComplete="current-password" value={pw} onChange={e => setPw(e.target.value)} required /></label>
+        <button className="go" disabled={checking}>{checking ? 'unlocking…' : 'unlock'}</button>
+      </form>
+      <button className="link" onClick={() => { history.pushState(null, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')) }}>back to game</button>
+    </div>
+  )
 }
+
+function Root() {
+  const [route, setRoute] = useState(location.pathname)
+  const [unlocked, setUnlocked] = useState(false)
+  const isEdit = route === EDIT_PATH
+
+  useEffect(() => {
+    const onPop = () => { setRoute(location.pathname); if (location.pathname !== EDIT_PATH) setUnlocked(false) }
+    addEventListener('popstate', onPop)
+    return () => removeEventListener('popstate', onPop)
+  }, [])
+
+  const goEdit = () => { history.pushState(null, '', EDIT_PATH); setRoute(EDIT_PATH); setUnlocked(false) }
+  const goHome = () => { history.pushState(null, '', '/'); setRoute('/'); setUnlocked(false) }
+
+  return isEdit
+    ? unlocked ? <Editor start={content} onPreview={c => { apply(c); goHome() }} /> : <PasswordGate onUnlock={() => setUnlocked(true)} />
+    : <App edit={goEdit} />
+}
+
 createRoot(document.getElementById('root')!).render(<Root />)
